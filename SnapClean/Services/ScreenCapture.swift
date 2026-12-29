@@ -227,29 +227,13 @@ class ScreenCaptureService: ScreenCapturing {
         }
     }
 
-    func saveImage(_ image: NSImage, to folder: URL? = nil) -> String? {
+    func saveImage(_ image: NSImage, to folder: URL? = nil, date: Date = Date()) -> String? {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        return Self.writePNG(cgImage, to: folder)
+        return Self.writePNG(cgImage, to: folder, date: date)
     }
 
-    /// Takes the CGImage on the calling actor, then encodes and writes the PNG on a background thread.
-    func saveImageInBackground(_ image: NSImage, to folder: URL?) async -> String? {
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        return await Task.detached(priority: .userInitiated) { Self.writePNG(cgImage, to: folder) }.value
-    }
-
-    nonisolated private static func writePNG(_ cgImage: CGImage, to folder: URL?) -> String? {
+    nonisolated private static func writePNG(_ cgImage: CGImage, to folder: URL?, date: Date) -> String? {
         let saveFolder = folder ?? ScreenshotHistoryManager.defaultSaveDirectory
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd_HHmmss"
-        let baseName = "SnapClean_\(formatter.string(from: Date()))"
-        // Timestamps have one-second resolution; never overwrite an earlier save from the same second.
-        var fileURL = saveFolder.appendingPathComponent("\(baseName).png")
-        var suffix = 2
-        while FileManager.default.fileExists(atPath: fileURL.path) {
-            fileURL = saveFolder.appendingPathComponent("\(baseName) \(suffix).png")
-            suffix += 1
-        }
 
         let rep = NSBitmapImageRep(cgImage: cgImage)
         guard let pngData = rep.representation(using: .png, properties: [:]) else {
@@ -258,13 +242,36 @@ class ScreenCaptureService: ScreenCapturing {
 
         do {
             try FileManager.default.createDirectory(at: saveFolder, withIntermediateDirectories: true)
-            try pngData.write(to: fileURL)
-            // Set restrictive file permissions (owner-only read/write)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
-            return fileURL.path
+            return try createFile(pngData, baseName: ScreenshotFileNaming.baseName(for: date), in: saveFolder).path
         } catch {
             captureLogger.error("Failed to save image: \(error.localizedDescription, privacy: .private)")
             return nil
+        }
+    }
+
+    /// Writes `data` to the first free name. Timestamps have one-second resolution, so the name is
+    /// claimed by creating the file exclusively: a save can never overwrite another one.
+    nonisolated private static func createFile(_ data: Data, baseName: String, in folder: URL) throws -> URL {
+        var fileURL = folder.appendingPathComponent("\(baseName).png")
+        var suffix = 2
+        // Restrictive file permissions (owner-only read/write)
+        var descriptor = open(fileURL.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        while descriptor < 0, errno == EEXIST {
+            fileURL = folder.appendingPathComponent("\(baseName) \(suffix).png")
+            suffix += 1
+            descriptor = open(fileURL.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        }
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        do {
+            try file.write(contentsOf: data)
+            try file.close()
+            return fileURL
+        } catch {
+            // Don't leave a truncated screenshot behind (e.g. when the disk is full).
+            try? FileManager.default.removeItem(at: fileURL)
+            throw error
         }
     }
 

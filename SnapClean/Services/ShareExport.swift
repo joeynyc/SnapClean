@@ -54,6 +54,13 @@ struct TemporaryShareFile {
         return write(pngData: data, date: date)
     }
 
+    /// Like `write(_:date:)`, but encodes and writes on a background thread.
+    @MainActor
+    func writeInBackground(_ image: NSImage) async -> URL? {
+        let source = SendableImage(copying: image)
+        return await Task.detached(priority: .userInitiated) { write(source.image) }.value
+    }
+
     func write(pngData data: Data, date: Date = Date()) -> URL? {
         prune(now: date)
         let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)

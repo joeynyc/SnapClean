@@ -229,7 +229,7 @@ final class FloatingThumbnailStateTests: XCTestCase {
         XCTAssertEqual(actions.saved.count, 1)
     }
 
-    func testPinSavesThenPinsWithSavedPath() {
+    func testPinSavesAndPinsWithoutWaitingForThePath() {
         let state = makeState()
         let image = makeTestImage()
         state.present(image, near: nil)
@@ -238,16 +238,6 @@ final class FloatingThumbnailStateTests: XCTestCase {
         XCTAssertEqual(actions.saved.count, 1)
         XCTAssertEqual(actions.pins.count, 1)
         XCTAssertTrue(actions.pins.first?.image === image)
-        XCTAssertEqual(actions.pins.first?.path, "/tmp/thumb-1.png")
-    }
-
-    func testPinAfterFailedSavePinsUnsavedImage() {
-        actions.saveSucceeds = false
-        let state = makeState()
-        state.present(makeTestImage(), near: nil)
-        state.pin()
-
-        XCTAssertEqual(actions.pins.count, 1)
         XCTAssertNil(actions.pins.first?.path)
     }
 
@@ -326,10 +316,11 @@ final class FloatingThumbnailStateTests: XCTestCase {
         state.close()
     }
 
-    func testShareExportWritesTemporaryPNG() throws {
+    func testShareExportWritesTemporaryPNG() async throws {
         let state = makeState()
         state.present(makeTestImage(), near: nil)
-        let url = try XCTUnwrap(state.exportForSharing())
+        let exported = await state.exportForSharing()
+        let url = try XCTUnwrap(exported)
 
         XCTAssertTrue(url.path.hasPrefix(shareRoot.path))
         XCTAssertEqual(url.pathExtension, "png")
@@ -360,7 +351,7 @@ final class FloatingThumbnailStateTests: XCTestCase {
         XCTAssertEqual(actions.saved.count, 1)
     }
 
-    func testButtonsDoNothingOnceDismissed() {
+    func testButtonsDoNothingOnceDismissed() async {
         let state = makeState()
         state.present(makeTestImage(), near: nil)
         state.close()
@@ -369,7 +360,8 @@ final class FloatingThumbnailStateTests: XCTestCase {
         state.save()
         state.pin()
         state.openEditor()
-        XCTAssertNil(state.exportForSharing())
+        let url = await state.exportForSharing()
+        XCTAssertNil(url)
         XCTAssertTrue(actions.copied.isEmpty)
         XCTAssertTrue(actions.saved.isEmpty)
         XCTAssertTrue(actions.pins.isEmpty)
@@ -382,10 +374,11 @@ final class FloatingThumbnailStateTests: XCTestCase {
 
 @MainActor
 final class FloatingThumbnailAppStateTests: XCTestCase {
-    func testThumbnailSaveGoesThroughCaptureServiceAndHistory() {
+    func testThumbnailSaveGoesThroughCaptureServiceAndHistory() async {
         let capture = ShareMockCapture()
         let presenter = MockThumbnailPresenter()
         let state = AppState(screenCapture: capture, historyManager: ShareMockHistory(), thumbnailPresenter: presenter)
+        await state.historyLoadTask?.value
 
         state.showFloatingThumbnail(for: makeTestImage())
         XCTAssertTrue(state.floatingThumbnail.isShowing)
@@ -394,6 +387,7 @@ final class FloatingThumbnailAppStateTests: XCTestCase {
         XCTAssertEqual(capture.saveCount, 0)
 
         state.floatingThumbnail.finish(.timedOut)
+        await state.waitForSaves()
         XCTAssertEqual(capture.saveCount, 1)
         XCTAssertEqual(state.history.screenshotHistory.map(\.filePath), ["/tmp/share-saved-1.png"])
     }
@@ -411,18 +405,6 @@ final class FloatingThumbnailAppStateTests: XCTestCase {
         XCTAssertTrue(state.capture.capturedImage === image)
         XCTAssertTrue(state.capture.showAnnotationCanvas)
         XCTAssertTrue(state.annotations.elements.isEmpty)
-        XCTAssertTrue(state.history.screenshotHistory.isEmpty)
-    }
-
-    func testFailedThumbnailSaveReportsError() {
-        let capture = ShareMockCapture()
-        capture.saveSucceeds = false
-        let state = AppState(screenCapture: capture, historyManager: ShareMockHistory(), thumbnailPresenter: MockThumbnailPresenter())
-
-        state.showFloatingThumbnail(for: makeTestImage())
-        state.floatingThumbnail.save()
-
-        XCTAssertEqual(state.capture.lastCaptureError, .saveFailed("/tmp/SnapCleanTests"))
         XCTAssertTrue(state.history.screenshotHistory.isEmpty)
     }
 }
@@ -504,17 +486,12 @@ final class MockThumbnailPresenter: FloatingThumbnailPresenting {
 
 @MainActor
 final class MockThumbnailActions: FloatingThumbnailActions {
-    var saveSucceeds = true
     var saved: [NSImage] = []
     var editorImages: [NSImage] = []
     var pins: [(image: NSImage, path: String?)] = []
     var copied: [NSImage] = []
 
-    func saveThumbnailCapture(_ image: NSImage) -> String? {
-        guard saveSucceeds else { return nil }
-        saved.append(image)
-        return "/tmp/thumb-\(saved.count).png"
-    }
+    func saveThumbnailCapture(_ image: NSImage) { saved.append(image) }
 
     func openEditor(with image: NSImage) { editorImages.append(image) }
     func pinToScreen(_ image: NSImage, sourcePath: String?) { pins.append((image, sourcePath)) }

@@ -5,10 +5,14 @@ import ScreenCaptureKit
 
 @Observable @MainActor
 final class CaptureState {
-    var isCapturing = false
+    var isCapturing = false {
+        didSet { if oldValue, !isCapturing { onCaptureOrEditorEnded?() } }
+    }
     var currentCaptureMode: CaptureMode = .region
     var capturedImage: NSImage?
-    var showAnnotationCanvas = false
+    var showAnnotationCanvas = false {
+        didSet { if oldValue, !showAnnotationCanvas { onCaptureOrEditorEnded?() } }
+    }
     var captureCountdown: Int = 0
     private(set) var screenCapturePermissionStatus: ScreenCapturePermissionStatus = .unknown
     var lastCaptureError: CaptureError?
@@ -20,6 +24,8 @@ final class CaptureState {
     @ObservationIgnored weak var mainWindow: NSWindow?
     /// Opens the main window scene when no main window exists yet; set from a SwiftUI view that has `openWindow`.
     @ObservationIgnored var openMainWindow: (() -> Void)?
+    /// Runs when a capture ends or the editor closes. Set by AppState.
+    @ObservationIgnored var onCaptureOrEditorEnded: (() -> Void)?
 
     init(screenCapture: ScreenCapturing = ScreenCaptureService()) {
         self.screenCapture = screenCapture
