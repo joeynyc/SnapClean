@@ -87,7 +87,7 @@ struct TemporaryShareFile {
 
     static func pngData(for image: NSImage) -> Data? {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        return NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:])
+        return PNGEncoder.data(for: cgImage)
     }
 }
 

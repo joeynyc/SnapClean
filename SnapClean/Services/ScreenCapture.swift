@@ -251,8 +251,7 @@ class ScreenCaptureService: ScreenCapturing {
             suffix += 1
         }
 
-        let rep = NSBitmapImageRep(cgImage: cgImage)
-        guard let pngData = rep.representation(using: .png, properties: [:]) else {
+        guard let pngData = PNGEncoder.data(for: cgImage) else {
             return nil
         }
 
@@ -285,7 +284,7 @@ class ScreenCaptureService: ScreenCapturing {
         let encoded = await Task.detached(priority: .userInitiated) { () -> (png: Data, tiff: Data)? in
             let rep = NSBitmapImageRep(cgImage: cgImage)
             rep.size = pointSize
-            guard let png = rep.representation(using: .png, properties: [:]),
+            guard let png = PNGEncoder.data(for: cgImage, pointSize: pointSize),
                   let tiff = rep.tiffRepresentation else { return nil }
             return (png, tiff)
         }.value
