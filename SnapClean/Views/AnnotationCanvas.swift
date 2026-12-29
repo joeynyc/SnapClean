@@ -588,12 +588,15 @@ struct BottomToolbarView: View {
 struct AnnotationExportView: View {
     let image: NSImage
     let annotations: [AnnotationElement]
+    /// The size the annotations are laid out for; they are scaled from it to the view's size.
+    let annotationSize: CGSize
 
     var body: some View {
         Image(nsImage: image)
             .resizable()
             .overlay {
                 Canvas { context, size in
+                    context.scaleBy(x: size.width / annotationSize.width, y: size.height / annotationSize.height)
                     for element in annotations {
                         AnnotationRenderer.draw(element, in: context)
                     }
