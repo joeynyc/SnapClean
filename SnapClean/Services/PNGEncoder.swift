@@ -3,7 +3,8 @@ import AppKit
 import zlib
 
 /// Writes the same PNG that `NSBitmapImageRep` would (same pixels, colour profile, DPI and Exif), but filters
-/// and deflates strips of rows on all cores. An alpha channel is only written when some pixel needs it.
+/// and deflates strips of rows on all cores. Like the system, it writes an alpha channel whenever the image has
+/// one, even if every pixel is opaque: ImageIO decodes RGBA files faster than RGB ones.
 /// Only 8-bit RGB with an alpha or padding byte is handled; everything else goes to `NSBitmapImageRep`.
 enum PNGEncoder {
     /// Uncompressed bytes per strip. Small enough to share out evenly, large enough that restarting
@@ -38,25 +39,18 @@ enum PNGEncoder {
             func rows(_ strip: Int) -> Range<Int> {
                 strip * rowsPerStrip..<min((strip + 1) * rowsPerStrip, height)
             }
-            var source = Source(base: base, bytesPerRow: image.bytesPerRow, width: image.width, layout: layout)
+            let source = Source(base: base, bytesPerRow: image.bytesPerRow, width: image.width, layout: layout)
 
             var strips = [Strip](repeating: Strip(), count: stripCount)
             return strips.withUnsafeMutableBufferPointer { strips -> Data? in
                 let strips = strips
                 defer { strips.forEach { free($0.chunk) } }
 
-                if layout.alpha != .ignored {
-                    DispatchQueue.concurrentPerform(iterations: stripCount) { index in
-                        strips[index].isOpaque = rows(index).allSatisfy(source.isRowOpaque)
-                    }
-                    if strips.allSatisfy(\.isOpaque) { source.layout.alpha = .ignored }
-                }
-                let finalSource = source
                 DispatchQueue.concurrentPerform(iterations: stripCount) { index in
-                    strips[index].compress(rows(index), of: finalSource, isLast: index == stripCount - 1)
+                    strips[index].compress(rows(index), of: source, isLast: index == stripCount - 1)
                 }
                 guard strips.allSatisfy({ $0.chunk != nil }) else { return nil }
-                return assemble(strips, width: image.width, height: height, channels: finalSource.channels, metadata: metadata)
+                return assemble(strips, width: image.width, height: height, channels: source.channels, metadata: metadata)
             }
         }
     }
@@ -162,7 +156,7 @@ enum PNGEncoder {
     private struct PixelLayout {
         enum Alpha { case ignored, straight, premultiplied }
         let isBGR: Bool
-        var alpha: Alpha
+        let alpha: Alpha
 
         init?(_ image: CGImage) {
             guard image.bitsPerComponent == 8, image.bitsPerPixel == 32, !image.isMask, image.decode == nil,
@@ -185,15 +179,8 @@ enum PNGEncoder {
         let base: UnsafePointer<UInt8>
         let bytesPerRow: Int
         let width: Int
-        var layout: PixelLayout
+        let layout: PixelLayout
         var channels: Int { layout.alpha == .ignored ? 3 : 4 }
-
-        func isRowOpaque(_ row: Int) -> Bool {
-            let pixels = UnsafeRawPointer(base + row * bytesPerRow)
-            var combined = UInt32.max
-            for x in 0..<width { combined &= pixels.loadUnaligned(fromByteOffset: x * 4, as: UInt32.self) }
-            return UInt32(littleEndian: combined) >> 24 == 0xFF
-        }
 
         /// Writes one row as RGB, or RGBA with straight alpha.
         func copyRow(_ row: Int, to output: UnsafeMutablePointer<UInt8>) {
@@ -225,7 +212,6 @@ enum PNGEncoder {
     // MARK: Strips
 
     private struct Strip {
-        var isOpaque = false
         /// A complete IDAT chunk (malloc), or nil if compression failed.
         var chunk: UnsafeMutablePointer<UInt8>?
         var chunkLength = 0

@@ -122,18 +122,19 @@ final class PNGEncoderTests: XCTestCase {
         try assertMatchesSystem(image, pointSize: CGSize(width: 151, height: 100), "rounded point size")
     }
 
-    func testDropsAlphaOnlyWhenEveryPixelIsOpaque() throws {
-        let width = 300, height = 1999
-        var bytes = [UInt8](repeating: 255, count: width * height * 4)
-        let opaque = try makeImage(bytes, width: width, height: height, bytesPerRow: width * 4, info: Self.rgba, space: CGColorSpace.sRGB)
-        XCTAssertEqual(try DecodedPNG(XCTUnwrap(PNGEncoder.data(for: opaque))).channels, 3)
-
-        // One nearly opaque pixel at the very end.
-        bytes.replaceSubrange((bytes.count - 4)..., with: [254, 254, 254, 254])
-        let translucent = try makeImage(bytes, width: width, height: height, bytesPerRow: width * 4, info: Self.rgba, space: CGColorSpace.sRGB)
-        let decoded = try DecodedPNG(XCTUnwrap(PNGEncoder.data(for: translucent)))
-        XCTAssertEqual(decoded.channels, 4)
-        XCTAssertEqual(decoded.rgba.last, 254)
+    func testWritesAlphaWheneverTheImageHasAnAlphaChannel() throws {
+        let little = CGBitmapInfo.byteOrder32Little.rawValue
+        let expected: [(info: UInt32, channels: Int)] = [
+            (Self.rgba, 4), (Self.bgra, 4), (CGImageAlphaInfo.last.rawValue, 4),
+            (CGImageAlphaInfo.noneSkipLast.rawValue, 3), (CGImageAlphaInfo.noneSkipFirst.rawValue | little, 3)
+        ]
+        for (info, channels) in expected {
+            let opaque = try makeImage(width: 40, height: 30, info: info)
+            let fast = try DecodedPNG(XCTUnwrap(PNGEncoder.parallelData(for: opaque, pointSize: nil)))
+            let system = try DecodedPNG(XCTUnwrap(PNGEncoder.systemData(for: opaque, pointSize: nil)))
+            XCTAssertEqual(fast.channels, channels, "info \(info)")
+            XCTAssertEqual(system.channels, channels, "info \(info)")
+        }
     }
 
     func testUnusualFormatsUseTheSystemEncoder() throws {
