@@ -1,6 +1,8 @@
 import AppKit
 import Carbon
 
+enum HotkeyAction: String, CaseIterable { case region, window, screen, record, pause }
+
 /// A user-configurable global keyboard shortcut.
 struct HotkeyShortcut: Codable, Equatable {
     let keyCode: UInt16
@@ -40,12 +42,16 @@ struct HotkeyShortcut: Codable, Equatable {
         return result + key
     }
 
-    static func defaultShortcut(for mode: CaptureMode) -> HotkeyShortcut {
+    static func defaultShortcut(for mode: HotkeyAction) -> HotkeyShortcut {
         switch mode {
         case .region:
             HotkeyShortcut(keyCode: UInt16(kVK_F1), modifiers: [.command, .shift], key: "F1")
         case .window:
             HotkeyShortcut(keyCode: UInt16(kVK_F2), modifiers: [.command, .shift], key: "F2")
+        case .record:
+            HotkeyShortcut(keyCode: UInt16(kVK_F4), modifiers: [.command, .shift], key: "F4")
+        case .pause:
+            HotkeyShortcut(keyCode: UInt16(kVK_F5), modifiers: [.command, .shift], key: "F5")
         case .screen:
             HotkeyShortcut(keyCode: UInt16(kVK_F3), modifiers: [.command, .shift], key: "F3")
         }

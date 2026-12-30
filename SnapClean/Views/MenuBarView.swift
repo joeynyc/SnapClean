@@ -20,7 +20,7 @@ struct MenuBarView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("SnapClean")
                         .font(.system(size: 14, weight: .bold, design: .rounded))
-                    Text("Beautiful screenshots")
+                    Text("Screenshots and video")
                         .font(.system(size: 10, weight: .regular, design: .rounded))
                         .foregroundStyle(.secondary)
                 }
@@ -33,6 +33,9 @@ struct MenuBarView: View {
                 MenuBarScreenCapturePermissionNotice()
                 Divider()
             }
+
+            RecordingControls()
+            Divider()
 
             // Quick capture buttons
             MenuButton(

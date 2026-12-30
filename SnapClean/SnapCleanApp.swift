@@ -1,6 +1,8 @@
 import SwiftUI
 
 enum SnapCleanWindowID {
+    static let editor = "video-editor"
+    static let recording = "recording"
     static let main = "main"
     static let history = "history"
     static let about = "about"
@@ -18,12 +20,25 @@ struct SnapCleanApp: App {
             MainWindow()
                 .environment(appState)
                 .frame(minWidth: 800, minHeight: 600)
+                .onOpenURL { url in
+                    guard url.isFileURL, StudioProject.isProject(url) else { return }
+                    openWindow(id: SnapCleanWindowID.editor, value: url)
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About SnapClean") {
                     openWindow(id: SnapCleanWindowID.about)
+                }
+            }
+            CommandGroup(after: .newItem) {
+                if appState.recording.needsFinalization {
+                    Button("Stop and Save Recording") { appState.stopRecording() }
+                        .disabled(!appState.recording.canStop)
+                } else {
+                    Button("Record Screen…") { openWindow(id: SnapCleanWindowID.recording) }
+                        .disabled(appState.recording.isBusy || appState.capture.isCapturing)
                 }
             }
             CommandGroup(after: .windowList) {
@@ -49,11 +64,24 @@ struct SnapCleanApp: App {
         }
         .menuBarExtraStyle(.window)
 
+        Window("Record Screen", id: SnapCleanWindowID.recording) {
+            RecordingSetup().environment(appState)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+
         Settings {
             PreferencesView()
                 .environment(appState)
                 .frame(width: 600, height: 400)
         }
+
+        WindowGroup("Video Editor", id: SnapCleanWindowID.editor, for: URL.self) { $url in
+            if let url {
+                VideoEditorView(url: url).environment(appState).id(url)
+            }
+        }
+        .defaultSize(width: 1040, height: 740)
 
         WindowGroup("History", id: SnapCleanWindowID.history) {
             HistoryPanel()
@@ -75,9 +103,12 @@ private struct MenuBarExtraLabel: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Image(systemName: "camera.fill")
-            .accessibilityLabel("SnapClean")
+        Image(systemName: appState.recording.needsFinalization ? "stop.circle.fill" : "camera.fill")
+            .accessibilityLabel(appState.recording.needsFinalization ? "SnapClean recording controls" : "SnapClean")
             .onAppear {
+                appState.recording.openSetup = { [openWindow] in
+                    openWindow(id: SnapCleanWindowID.recording)
+                }
                 appState.capture.openMainWindow = { [openWindow] in
                     openWindow(id: SnapCleanWindowID.main)
                 }

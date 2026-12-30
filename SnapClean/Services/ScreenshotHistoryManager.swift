@@ -116,7 +116,7 @@ class ScreenshotHistoryManager: HistoryPersisting {
                     for item in history {
                         if let thumbnail = item.legacyThumbnail { self.writeThumbnail(thumbnail, for: item.id) }
                     }
-                    kept = kept.map { ScreenshotItem(id: $0.id, date: $0.date, filePath: $0.filePath) }
+                    kept = kept.map { ScreenshotItem(id: $0.id, date: $0.date, filePath: $0.filePath, duration: $0.duration) }
                     Self.writeHistory(kept, to: self.historyFileURL)
                 }
                 continuation.resume(returning: kept)

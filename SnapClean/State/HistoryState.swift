@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 // MARK: - HistoryState
 
@@ -17,8 +18,24 @@ final class HistoryState {
     var hasPendingThumbnails: Bool { !thumbnailTasks.isEmpty }
 
     func addToHistory(path: String, image: NSImage, date: Date = Date(), limit: Int) {
-        let itemID = UUID()
-        let item = ScreenshotItem(id: itemID, date: date, filePath: path)
+        insert(ScreenshotItem(date: date, filePath: path), image: image, limit: limit)
+    }
+
+    func addRecording(_ url: URL, limit: Int) async {
+        let asset = AVURLAsset(url: StudioProject.movie(url))
+        let duration = try? await asset.load(.duration).seconds
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 300, height: 200)
+        let frame = try? await generator.image(at: .zero)
+        let image = frame.map { NSImage(cgImage: $0.image, size: .zero) }
+        let item = ScreenshotItem(filePath: url.path, duration: duration?.isFinite == true ? duration : nil)
+        insert(item, image: image, limit: limit)
+        await thumbnailTasks[item.id]?.value
+    }
+
+    private func insert(_ item: ScreenshotItem, image: NSImage?, limit: Int) {
+        let itemID = item.id
         screenshotHistory.insert(item, at: 0)
         let removed = trimHistoryToLimit(limit: limit)
         // history.json holds metadata only, so it is written once per capture.
@@ -28,6 +45,7 @@ final class HistoryState {
             historyManager.removeThumbnails(for: removed.map(\.id))
         }
 
+        guard let image else { return }
         let source = SendableImage(image: image)
         thumbnailTasks[itemID] = Task { @MainActor [weak self] in
             let data = await Task.detached(priority: .utility) {

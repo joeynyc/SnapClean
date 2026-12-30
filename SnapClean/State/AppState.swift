@@ -9,6 +9,7 @@ let appLogger = Logger(subsystem: "com.snapclean.app", category: "app")
 
 @Observable @MainActor
 final class AppState {
+    let recording = RecordingState()
     let capture: CaptureState
     let annotations: AnnotationState
     let history: HistoryState
@@ -40,7 +41,7 @@ final class AppState {
     /// The post-capture thumbnail shown when `afterCaptureAction` is `.floatingThumbnail`.
     let floatingThumbnail: FloatingThumbnailState
     /// Custom global shortcuts; modes without an entry use `HotkeyShortcut.defaultShortcut(for:)`.
-    private(set) var shortcuts: [CaptureMode: HotkeyShortcut] = [:]
+    private(set) var shortcuts: [HotkeyAction: HotkeyShortcut] = [:]
     /// While true, global hotkeys are unregistered so the shortcut recorder receives every key press.
     var isRecordingShortcut = false {
         didSet { onHotkeysChanged?() }
@@ -67,7 +68,7 @@ final class AppState {
     @ObservationIgnored private var saveFailureCount = 0
     /// Pinned image to show in Finder once its save lands.
     @ObservationIgnored private var imageToReveal: NSImage?
-    @ObservationIgnored private var isQuitting = false
+    @ObservationIgnored private(set) var isQuitting = false
 
     /// The launch-time history load (awaited by tests).
     @ObservationIgnored private(set) var historyLoadTask: Task<Void, Never>?
@@ -93,10 +94,24 @@ final class AppState {
         self.afterCaptureAction = AfterCaptureAction.load(from: .standard)
         let rawLimit = UserDefaults.standard.integer(forKey: "historyLimit")
         self.historyLimit = rawLimit > 0 ? rawLimit : 50
-        for mode in CaptureMode.allCases {
+        for mode in HotkeyAction.allCases {
             if let data = UserDefaults.standard.data(forKey: Self.shortcutDefaultsKey(for: mode)),
                let shortcut = try? JSONDecoder().decode(HotkeyShortcut.self, from: data) {
                 shortcuts[mode] = shortcut
+            }
+        }
+
+        // A screenshot shortcut saved before recording existed may own F4 or F5.
+        // Keep the user's binding and give only the new action a free combination.
+        for action in [HotkeyAction.record, .pause] where shortcuts[action] == nil {
+            let preferred = shortcut(for: action)
+            let taken = HotkeyAction.allCases.filter { $0 != action }.map { shortcut(for: $0) }
+            guard taken.contains(where: { $0.keyCode == preferred.keyCode && $0.modifiers == preferred.modifiers }) else { continue }
+            for modifiers: NSEvent.ModifierFlags in [[.control, .shift], [.option, .shift], [.command, .option], [.control, .command]] {
+                if !taken.contains(where: { $0.keyCode == preferred.keyCode && $0.modifiers == modifiers }) {
+                    shortcuts[action] = HotkeyShortcut(keyCode: preferred.keyCode, modifiers: modifiers, key: preferred.key)
+                    break
+                }
             }
         }
 
@@ -130,14 +145,14 @@ final class AppState {
 
     // MARK: - Shortcuts
 
-    func shortcut(for mode: CaptureMode) -> HotkeyShortcut {
+    func shortcut(for mode: HotkeyAction) -> HotkeyShortcut {
         shortcuts[mode] ?? HotkeyShortcut.defaultShortcut(for: mode)
     }
 
     /// Assigns a shortcut, returning false if another capture mode already uses it.
     @discardableResult
-    func setShortcut(_ shortcut: HotkeyShortcut, for mode: CaptureMode) -> Bool {
-        let isTaken = CaptureMode.allCases.contains { other in
+    func setShortcut(_ shortcut: HotkeyShortcut, for mode: HotkeyAction) -> Bool {
+        let isTaken = HotkeyAction.allCases.contains { other in
             other != mode
                 && self.shortcut(for: other).keyCode == shortcut.keyCode
                 && self.shortcut(for: other).modifiers == shortcut.modifiers
@@ -154,20 +169,20 @@ final class AppState {
 
     func resetShortcuts() {
         shortcuts.removeAll()
-        for mode in CaptureMode.allCases {
+        for mode in HotkeyAction.allCases {
             UserDefaults.standard.removeObject(forKey: Self.shortcutDefaultsKey(for: mode))
         }
         onHotkeysChanged?()
     }
 
-    private static func shortcutDefaultsKey(for mode: CaptureMode) -> String {
+    private static func shortcutDefaultsKey(for mode: HotkeyAction) -> String {
         "hotkey.\(mode.rawValue)"
     }
 
     // MARK: - Cross-cutting Methods
 
     func startCapture(mode: CaptureMode) {
-        guard !isQuitting else { return }
+        guard !recording.isBusy, !isQuitting else { return }
         Task { @MainActor in
             await startCaptureAfterPermissionCheck(mode: mode)
         }
@@ -216,6 +231,10 @@ final class AppState {
     }
 
     func cancelCapture() {
+        if recording.isBusy {
+            cancelRecordingSelection()
+            return
+        }
         captureTimer?.invalidate()
         captureTimer = nil
         capture.captureCountdown = 0
@@ -468,6 +487,7 @@ final class AppState {
     }
 
     private func beginCapture(mode: CaptureMode) {
+        guard !recording.isBusy else { return }
         capture.currentCaptureMode = mode
         capture.isCapturing = true
         capture.captureCountdown = 0

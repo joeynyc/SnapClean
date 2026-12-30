@@ -3,6 +3,20 @@ import SwiftUI
 struct HistoryPanel: View {
     @Environment(AppState.self) var appState
 
+    private enum Filter: String, CaseIterable { case all = "All", images = "Screenshots", movies = "Recordings", studio = "Studio" }
+    @State private var filter = Filter.all
+
+    private var items: [ScreenshotItem] {
+        appState.history.screenshotHistory.filter { item in
+            switch filter {
+            case .all: true
+            case .images: !item.isRecording
+            case .movies: item.isRecording
+            case .studio: item.isStudio
+            }
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Header
@@ -12,7 +26,13 @@ struct HistoryPanel: View {
 
                 Spacer()
 
-                Text("\(appState.history.screenshotHistory.count) screenshots")
+                Picker("Show", selection: $filter) {
+                    ForEach(Filter.allCases, id: \.self) { Text($0.rawValue) }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 345)
+                Text("\(items.count)")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(.secondary)
             }
@@ -23,17 +43,17 @@ struct HistoryPanel: View {
             Divider()
 
             // Content
-            if appState.history.screenshotHistory.isEmpty {
+            if items.isEmpty {
                 VStack(spacing: 16) {
                     Image(systemName: "photo.on.rectangle")
                         .font(.system(size: 48))
                         .foregroundStyle(.secondary)
 
-                    Text("No screenshots yet")
+                    Text("No captures here yet")
                         .font(.system(size: 16, weight: .medium, design: .rounded))
                         .foregroundStyle(.secondary)
 
-                    Text("Capture your first screenshot to see it here")
+                    Text("New screenshots and recordings appear in History.")
                         .font(.system(size: 13, weight: .regular, design: .rounded))
                         .foregroundStyle(.secondary.opacity(0.8))
                 }
@@ -45,7 +65,7 @@ struct HistoryPanel: View {
                         GridItem(.flexible()),
                         GridItem(.flexible())
                     ], spacing: 16) {
-                        ForEach(appState.history.screenshotHistory) { item in
+                        ForEach(items) { item in
                             HistoryItemView(item: item)
                         }
                     }
@@ -58,6 +78,7 @@ struct HistoryPanel: View {
 }
 
 struct HistoryItemView: View {
+    @Environment(\.openWindow) private var openWindow
     let item: ScreenshotItem
     @Environment(AppState.self) var appState
     @State private var thumbnailImage: NSImage?
@@ -66,6 +87,10 @@ struct HistoryItemView: View {
         VStack(spacing: 8) {
             // Thumbnail
             Button {
+                if item.isRecording {
+                    openWindow(id: SnapCleanWindowID.editor, value: URL(fileURLWithPath: item.filePath))
+                    return
+                }
                 Task {
                     let path = item.filePath
                     let loaded = await Task.detached(priority: .userInitiated) { NSImage(contentsOfFile: path) }.value
@@ -78,11 +103,13 @@ struct HistoryItemView: View {
                     Image(nsImage: nsImage)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
+                        .frame(maxWidth: .infinity)
                         .frame(height: 80)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                 } else {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(Color.secondary.opacity(0.1))
+                        .frame(maxWidth: .infinity)
                         .frame(height: 80)
                         .overlay(
                             Image(systemName: "photo")
@@ -92,7 +119,7 @@ struct HistoryItemView: View {
                 }
             }
             .buttonStyle(.plain)
-            // Click pins it; dragging drops the saved file into Finder, Mail, Slack, ...
+            .overlay(alignment: .topTrailing) { RecordingBadge(item: item) }
             .onDrag { ScreenshotDragItem.provider(forSavedFileAtPath: item.filePath) }
             // New items get their thumbnail file shortly after they appear; the revision triggers a reload.
             .task(id: appState.history.thumbnailRevisions[item.id] ?? 0) {
@@ -112,8 +139,18 @@ struct HistoryItemView: View {
             }
 
             // Actions
-            HStack(spacing: 8) {
-                ActionIconButton(icon: "doc.on.doc", tooltip: "Copy") {
+            HStack(spacing: 2) {
+                if item.isRecording && !item.isStudio {
+                    ActionIconButton(icon: "play.fill", tooltip: "Open in Default Player") {
+                        NSWorkspace.shared.open(URL(fileURLWithPath: item.filePath))
+                    }
+                }
+                ActionIconButton(icon: "doc.on.doc", tooltip: item.isStudio ? "Copy Project Including Original" : "Copy") {
+                    if item.isRecording {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.writeObjects([URL(fileURLWithPath: item.filePath) as NSURL])
+                        return
+                    }
                     Task {
                         let path = item.filePath
                         let loaded = await Task.detached(priority: .userInitiated) { NSImage(contentsOfFile: path) }.value
@@ -180,4 +217,21 @@ struct ActionIconButton: View {
 #Preview {
     HistoryPanel()
         .environment(AppState())
+}
+
+struct RecordingBadge: View {
+    let item: ScreenshotItem
+
+    var body: some View {
+        if item.isRecording {
+            Label(item.duration.map(RecordingClock.formatted) ?? "Video", systemImage: item.isStudio ? "sparkles" : "play.fill")
+                .font(.caption2.bold().monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(.black.opacity(0.75), in: Capsule())
+                .padding(4)
+                .allowsHitTesting(false)
+        }
+    }
 }

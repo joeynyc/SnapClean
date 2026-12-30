@@ -9,7 +9,15 @@ struct MainWindow: View {
             if appState.capture.showAnnotationCanvas, let image = appState.capture.capturedImage {
                 AnnotationCanvasView(image: image)
             } else {
-                WelcomeView()
+                GeometryReader { proxy in
+                    ScrollView {
+                        WelcomeView()
+                            .frame(minHeight: proxy.size.height)
+                            .background(LinearGradient(colors: [.indigo.opacity(0.09), .clear],
+                                                       startPoint: .topLeading, endPoint: .center))
+                            .background(VisualEffectView(material: .windowBackground, blendingMode: .behindWindow))
+                    }
+                }
             }
         }
         .frame(minWidth: 800, minHeight: 600)
@@ -46,6 +54,7 @@ struct MainWindow: View {
 private extension CaptureError {
     var alertTitle: String {
         switch self {
+        case .recording: return "Screen Recording"
         case .permissionDenied: return "Screen Recording Permission Needed"
         case .captureFailed: return "Couldn’t Capture Screenshot"
         case .saveFailed: return "Couldn’t Save Screenshot"
@@ -99,72 +108,44 @@ struct WelcomeView: View {
     @Environment(AppState.self) var appState
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Header
-            VStack(spacing: 12) {
-                Image(systemName: "camera.fill")
-                    .font(.system(size: 48))
-                    .foregroundStyle(.linearGradient(
-                        colors: [.blue, .purple],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ))
-
+        VStack(alignment: .leading, spacing: 32) {
+            HStack(spacing: 16) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable().frame(width: 62, height: 62)
+                    .accessibilityHidden(true)
                 Text("SnapClean")
-                    .font(.system(size: 32, weight: .bold, design: .rounded))
-
-                Text("Beautiful screenshots, made simple.")
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                Spacer()
+                RecordingControls().frame(width: 210)
             }
-            .padding(.top, 60)
 
-            Spacer()
+            if appState.capture.screenCapturePermissionStatus != .granted {
+                ScreenCapturePermissionNotice()
+            }
 
-            // Quick Actions
-            VStack(spacing: 16) {
-                if appState.capture.screenCapturePermissionStatus != .granted {
-                    ScreenCapturePermissionNotice()
-                }
-
-                CaptureButton(
-                    title: "Capture Region",
-                    subtitle: "Draw a rectangle to capture",
-                    icon: "square.dashed",
-                    keyboard: appState.shortcut(for: .region).displayString
-                ) {
-                    appState.startCapture(mode: .region)
-                }
-
-                CaptureButton(
-                    title: "Capture Window",
-                    subtitle: "Click to capture a window",
-                    icon: "macwindow",
-                    keyboard: appState.shortcut(for: .window).displayString
-                ) {
-                    appState.startCapture(mode: .window)
-                }
-
-                CaptureButton(
-                    title: "Capture Screen",
-                    subtitle: "Capture the entire screen",
-                    icon: "desktopcomputer",
-                    keyboard: appState.shortcut(for: .screen).displayString
-                ) {
-                    appState.startCapture(mode: .screen)
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Take a Screenshot").font(.title3.bold())
+                HStack(spacing: 16) {
+                    CaptureButton(title: "Region", icon: "rectangle.dashed", tint: .blue,
+                                  keyboard: appState.shortcut(for: .region).displayString) {
+                        appState.startCapture(mode: .region)
+                    }
+                    CaptureButton(title: "Window", icon: "macwindow", tint: .purple,
+                                  keyboard: appState.shortcut(for: .window).displayString) {
+                        appState.startCapture(mode: .window)
+                    }
+                    CaptureButton(title: "Full Screen", icon: "desktopcomputer", tint: .teal,
+                                  keyboard: appState.shortcut(for: .screen).displayString) {
+                        appState.startCapture(mode: .screen)
+                    }
                 }
             }
-            .padding(.horizontal, 40)
-
-            Spacer()
-
-            // Recent History Preview
-            if !appState.history.screenshotHistory.isEmpty {
-                RecentHistoryView()
-                    .padding(.bottom, 20)
-            }
+            Divider()
+            RecentHistoryView()
         }
-        .background(VisualEffectView(material: .windowBackground, blendingMode: .behindWindow))
+        .frame(maxWidth: 900)
+        .padding(40)
+        .frame(maxWidth: .infinity)
         .onAppear {
             appState.capture.refreshScreenCapturePermissionStatus()
         }
@@ -245,55 +226,38 @@ struct ScreenCapturePermissionNotice: View {
 
 struct CaptureButton: View {
     let title: String
-    let subtitle: String
     let icon: String
+    let tint: Color
     let keyboard: String
     let action: () -> Void
-
-    @State private var isHovered = false
+    @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 16) {
+            VStack(spacing: 10) {
                 Image(systemName: icon)
-                    .font(.system(size: 24))
-                    .frame(width: 40)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 16, weight: .semibold, design: .rounded))
-                    Text(subtitle)
-                        .font(.system(size: 12, weight: .regular))
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
+                    .font(.system(size: 33, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(width: 86, height: 62)
+                    .background(LinearGradient(colors: [tint, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing),
+                                in: .rect(cornerRadius: 14))
+                    .shadow(color: tint.opacity(0.23), radius: 10, y: 5)
+                    .padding(.bottom, 6)
+                Text(title).font(.system(size: 16, weight: .semibold, design: .rounded))
                 Text(keyboard)
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Color.secondary.opacity(0.1))
-                    .clipShape(.rect(cornerRadius: 6))
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(.primary.opacity(0.06), in: .rect(cornerRadius: 6))
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
-            .background(
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(isHovered ? Color.accentColor.opacity(0.1) : Color(NSColor.controlBackgroundColor))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16)
-                    .stroke(isHovered ? Color.accentColor : Color.clear, lineWidth: 2)
-            )
+            .padding(.vertical, 24)
+            .frame(maxWidth: .infinity)
+            .background(hovered ? tint.opacity(0.1) : Color.primary.opacity(0.035), in: .rect(cornerRadius: 16))
+            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(hovered ? tint : .primary.opacity(0.1)) }
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.2)) {
-                isHovered = hovering
-            }
-        }
+        .onHover { hovered = $0 }
     }
 }
 
@@ -302,44 +266,41 @@ struct RecentHistoryView: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 14) {
             HStack {
-                Text("Recent Screenshots")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(.secondary)
+                Text("Recent Captures").font(.title3.bold())
                 Spacer()
-                Button("View All") {
-                    openWindow(id: SnapCleanWindowID.history)
-                }
-                .font(.system(size: 12, weight: .medium, design: .rounded))
+                Button("View All") { openWindow(id: SnapCleanWindowID.history) }
+                    .buttonStyle(.link)
             }
-
-            ScrollView(.horizontal) {
-                HStack(spacing: 12) {
+            if appState.history.screenshotHistory.isEmpty {
+                Label("Your screenshots and recordings will appear here.", systemImage: "photo.on.rectangle")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 110)
+                    .background(.primary.opacity(0.035), in: .rect(cornerRadius: 12))
+            } else {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 5)) {
                     ForEach(appState.history.screenshotHistory.prefix(5)) { item in
                         HistoryThumbnailView(item: item)
                     }
                 }
             }
-            .scrollIndicators(.hidden)
         }
-        .padding(.horizontal, 40)
-        .padding(.vertical, 16)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(Color(NSColor.controlBackgroundColor))
-        )
-        .padding(.horizontal, 20)
     }
 }
 
 struct HistoryThumbnailView: View {
+    @Environment(\.openWindow) private var openWindow
     let item: ScreenshotItem
     @Environment(AppState.self) var appState
     @State private var thumbnailImage: NSImage?
 
     var body: some View {
         Button {
+            if item.isRecording {
+                openWindow(id: SnapCleanWindowID.editor, value: URL(fileURLWithPath: item.filePath))
+                return
+            }
             Task {
                 let path = item.filePath
                 let loaded = await Task.detached(priority: .userInitiated) { NSImage(contentsOfFile: path) }.value
@@ -349,25 +310,23 @@ struct HistoryThumbnailView: View {
             }
         } label: {
             VStack(spacing: 4) {
-                if let nsImage = thumbnailImage {
-                    Image(nsImage: nsImage)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: 120, height: 80)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                } else {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(Color.secondary.opacity(0.1))
-                        .frame(width: 120, height: 80)
-                }
-
-                Text(item.date, style: .time)
-                    .font(.system(size: 10, weight: .regular, design: .rounded))
+                Color.secondary.opacity(0.1)
+                    .aspectRatio(1.55, contentMode: .fit)
+                    .overlay {
+                        if let thumbnailImage {
+                            Image(nsImage: thumbnailImage).resizable().scaledToFill()
+                        }
+                    }
+                    .clipShape(.rect(cornerRadius: 9))
+                    .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.1)) }
+                Text(item.date, format: .dateTime.month(.abbreviated).day().hour().minute())
+                    .font(.caption)
                     .foregroundStyle(.secondary)
+                    .padding(.top, 4)
             }
         }
         .buttonStyle(.plain)
-        // Click pins it; dragging drops the saved file into Finder, Mail, Slack, ...
+        .overlay(alignment: .topTrailing) { RecordingBadge(item: item) }
         .onDrag { ScreenshotDragItem.provider(forSavedFileAtPath: item.filePath) }
         // New items get their thumbnail file shortly after they appear; the revision triggers a reload.
         .task(id: appState.history.thumbnailRevisions[item.id] ?? 0) {

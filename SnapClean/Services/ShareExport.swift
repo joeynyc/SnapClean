@@ -104,6 +104,7 @@ enum ScreenshotDragItem {
     static func provider(forFileAt url: URL) -> NSItemProvider {
         let provider = NSItemProvider(object: url as NSURL)
         provider.suggestedName = url.deletingPathExtension().lastPathComponent
+        guard url.pathExtension.lowercased() == "png" else { return provider }
         provider.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { completion in
             DispatchQueue.global(qos: .userInitiated).async {
                 do {

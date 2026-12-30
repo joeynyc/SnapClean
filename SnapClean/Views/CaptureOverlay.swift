@@ -37,7 +37,20 @@ struct CaptureOverlay: View {
             case .window:
                 windowSelectionView
             case .screen:
-                screenCaptureView
+                if appState.recording.phase == .selecting {
+                    Color.clear.contentShape(Rectangle())
+                        .onTapGesture {
+                            appState.selectRecordingTarget(.display(frame: overlayDisplayFrame, region: nil))
+                        }
+                        .overlay {
+                            Text("Click to record this display")
+                                .font(.title.bold())
+                                .foregroundStyle(.white)
+                                .allowsHitTesting(false)
+                        }
+                } else {
+                    screenCaptureView
+                }
             }
 
             // Cancel instruction
@@ -197,7 +210,25 @@ struct CaptureOverlay: View {
                     .foregroundStyle(.white)
                     .shadow(radius: 10)
 
-                Text("Preparing to capture...")
+                if appState.recording.phase == .countdown, let source = appState.recording.sourceSize {
+                    let quality = appState.recording.quality
+                    let size = quality.output(for: source)
+                    let ratio = min(size.width / 1920, size.height / 1080)
+                    VStack(spacing: 8) {
+                        Text("Source  \(source.pixelLabel)   →   Recording  \(size.pixelLabel)").bold()
+                        Text("\(quality.codec.rawValue)  ·  Up to \(quality.fps) fps  ·  Target \(quality.bitrate(for: size)) Mbps")
+                        if ratio < 1 {
+                            Label("Below full 1080p detail. Select a larger area or increase display resolution.",
+                                  systemImage: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+                        } else {
+                            Text("1080p landscape zoom limit  " + String(format: "%.1f×", ratio))
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .padding(16)
+                    .background(.black.opacity(0.7), in: .rect(cornerRadius: 14))
+                }
+                Text(appState.recording.phase == .countdown ? "Recording starts soon • Stop from the SnapClean menu bar" : "Preparing to capture...")
                     .font(.system(size: 18, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.8))
             } else {
@@ -227,6 +258,10 @@ struct CaptureOverlay: View {
         isCapturingSelection = true
         // A drag may extend past this overlay onto a neighbouring display; the capture service stitches it.
         let rect = CaptureGeometry.displayRect(fromOverlayLocal: captureRect, overlayDisplayFrame: overlayDisplayFrame)
+        if appState.recording.phase == .selecting {
+            appState.selectRecordingTarget(.display(frame: overlayDisplayFrame, region: rect))
+            return
+        }
         Task { @MainActor in
             let image = await appState.capture.screenCapture.captureRegion(rect: rect)
             if let img = image {
@@ -238,6 +273,10 @@ struct CaptureOverlay: View {
     }
 
     private func performWindowCapture(windowID: CGWindowID) {
+        if appState.recording.phase == .selecting {
+            appState.selectRecordingTarget(.window(windowID))
+            return
+        }
         Task { @MainActor in
             let image = await appState.capture.screenCapture.captureWindowByID(windowID)
             if let image {

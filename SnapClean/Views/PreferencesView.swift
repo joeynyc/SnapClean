@@ -46,7 +46,7 @@ struct PreferencesView: View {
                     case 0:
                         GeneralPreferencesView()
                     case 1:
-                        ShortcutsPreferencesView()
+                        ScrollView { ShortcutsPreferencesView() }
                     case 2:
                         StoragePreferencesView()
                     default:
@@ -264,6 +264,8 @@ struct ShortcutsPreferencesView: View {
                 ShortcutRecorderRow(name: "Capture Region", mode: .region)
                 ShortcutRecorderRow(name: "Capture Window", mode: .window)
                 ShortcutRecorderRow(name: "Capture Screen", mode: .screen)
+                ShortcutRecorderRow(name: "Record / Stop", mode: .record)
+                ShortcutRecorderRow(name: "Pause / Resume", mode: .pause)
                 Divider()
                 ShortcutRow(name: "Undo", shortcut: "⌘Z")
                 ShortcutRow(name: "Redo", shortcut: "⇧⌘Z")
@@ -308,7 +310,7 @@ struct ShortcutRow: View {
 struct ShortcutRecorderRow: View {
     @Environment(AppState.self) var appState
     let name: String
-    let mode: CaptureMode
+    let mode: HotkeyAction
 
     @State private var isRecording = false
     @State private var keyMonitor: Any?
@@ -373,7 +375,7 @@ struct StoragePreferencesView: View {
                 .font(.system(size: 18, weight: .bold, design: .rounded))
 
             VStack(alignment: .leading, spacing: 12) {
-                Text("Screenshot History")
+                Text("Capture History")
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
 
                 HStack {
@@ -384,7 +386,7 @@ struct StoragePreferencesView: View {
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 60)
 
-                    Text("screenshots")
+                    Text("captures")
                         .font(.system(size: 13, design: .rounded))
                 }
             }
@@ -400,13 +402,13 @@ struct StoragePreferencesView: View {
 
                     Spacer()
 
-                    Button("Open Screenshots Folder") {
+                    Button("Open Captures Folder") {
                         NSWorkspace.shared.open(appState.history.historyManager.saveDirectory)
                     }
                     .buttonStyle(.bordered)
                 }
 
-                Text("Clearing history keeps your screenshot files in \(abbreviatedPath(appState.history.historyManager.saveDirectory)).")
+                Text("Clearing history keeps your screenshots and recordings in \(abbreviatedPath(appState.history.historyManager.saveDirectory)).")
                     .font(.system(size: 11, design: .rounded))
                     .foregroundStyle(.secondary)
             }
