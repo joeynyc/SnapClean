@@ -338,6 +338,142 @@ final class AppStateEditorTests: XCTestCase {
         XCTAssertEqual(appState.annotations.elements.map(\.text), ["Typing"])
     }
 
+    /// Captures are `NSImage(cgImage:size:)`, so their pixel scale is independent of the main screen.
+    private func screenshot(
+        points: CGSize,
+        scale: CGFloat,
+        colorSpace: CFString = CGColorSpace.sRGB
+    ) throws -> NSImage {
+        let width = Int((points.width * scale).rounded())
+        let height = Int((points.height * scale).rounded())
+        let space = try XCTUnwrap(CGColorSpace(name: colorSpace))
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        // One-pixel columns, so any resampling changes the pixels. The right half is translucent.
+        for x in 0..<width {
+            let components: [CGFloat] = [x % 2 == 0 ? 1 : 0, x % 3 == 0 ? 1 : 0, 0, x < width / 2 ? 1 : 0.5]
+            context.setFillColor(try XCTUnwrap(CGColor(colorSpace: space, components: components)))
+            context.fill(CGRect(x: x, y: 0, width: 1, height: height))
+        }
+        return NSImage(cgImage: try XCTUnwrap(context.makeImage()), size: points)
+    }
+
+    private func pixels(_ image: NSImage?) throws -> CGImage {
+        try XCTUnwrap(image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+    }
+
+    /// RGBA bytes of the bottom `rows` rows, in the image's own color space.
+    private func bottomRows(_ rows: Int, of image: CGImage) throws -> [UInt8] {
+        let strip = try XCTUnwrap(image.cropping(to: CGRect(
+            x: 0, y: image.height - rows, width: image.width, height: rows
+        )))
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: image.width, height: rows, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+            space: try XCTUnwrap(image.colorSpace), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(strip, in: CGRect(x: 0, y: 0, width: image.width, height: rows))
+        let data = try XCTUnwrap(context.data)
+        return Array(UnsafeRawBufferPointer(start: data, count: image.width * 4 * rows))
+    }
+
+    /// Scales and sizes where width and height round differently (185 x 179 at 1.25 is 231.25 x 223.75).
+    private let exportCases: [(points: CGSize, scale: CGFloat)] = [
+        (CGSize(width: 185, height: 179), 1),
+        (CGSize(width: 185, height: 179), 2),
+        (CGSize(width: 185, height: 179), 1.25),
+        (CGSize(width: 301, height: 201), 1.5),
+        (CGSize(width: 189, height: 73), 4.0 / 3),
+        (CGSize(width: 346, height: 228), 1.7647)
+    ]
+
+    func testExportWithNothingDrawnIsTheCaptureItself() async throws {
+        for colorSpace in [CGColorSpace.sRGB, CGColorSpace.displayP3] {
+            for (points, scale) in exportCases {
+                let source = try screenshot(points: points, scale: scale, colorSpace: colorSpace)
+                appState.capture.capturedImage = source
+
+                XCTAssertTrue(appState.currentEditableImage() === source)
+                let asyncImage = await appState.currentEditableImageAsync()
+                XCTAssertTrue(asyncImage === source)
+            }
+        }
+    }
+
+    func testAnnotatedExportKeepsSourcePixelsAndPointSize() async throws {
+        // Drawn in the top half only, so the bottom rows must match the capture.
+        let line = AnnotationElement(
+            tool: .line, lineWidth: 0.02, startPoint: CGPoint(x: 0.1, y: 0.1), endPoint: CGPoint(x: 0.9, y: 0.3)
+        )
+        for (points, scale) in exportCases {
+            let source = try screenshot(points: points, scale: scale)
+            let sourcePixels = try pixels(source)
+            appState.capture.capturedImage = source
+            appState.annotations.elements = [line]
+
+            let asyncImage = await appState.currentEditableImageAsync()
+            for exported in [appState.currentEditableImage(), asyncImage] {
+                let exportedPixels = try pixels(exported)
+                XCTAssertEqual(exportedPixels.width, sourcePixels.width, "\(points) at \(scale)")
+                XCTAssertEqual(exportedPixels.height, sourcePixels.height, "\(points) at \(scale)")
+                XCTAssertEqual(exported?.size, points)
+                XCTAssertEqual(
+                    try bottomRows(20, of: exportedPixels), try bottomRows(20, of: sourcePixels), "\(points) at \(scale)"
+                )
+            }
+        }
+    }
+
+    func testAnnotationsScaleWithTheSourcePixels() throws {
+        // A 10%-of-height horizontal line through the middle, on a 2x capture: 20 px thick around y = 100.
+        appState.capture.capturedImage = try screenshot(points: CGSize(width: 100, height: 100), scale: 2)
+        appState.annotations.elements = [AnnotationElement(
+            tool: .line, color: .blue, lineWidth: 0.1, startPoint: CGPoint(x: 0, y: 0.5), endPoint: CGPoint(x: 1, y: 0.5)
+        )]
+
+        let bitmap = NSBitmapImageRep(cgImage: try pixels(appState.currentEditableImage()))
+        func isBlue(_ y: Int) -> Bool { (bitmap.colorAt(x: 50, y: y)?.blueComponent ?? 0) > 0.5 }
+
+        XCTAssertFalse(isBlue(88))
+        XCTAssertTrue(isBlue(92))
+        XCTAssertTrue(isBlue(108))
+        XCTAssertFalse(isBlue(112))
+    }
+
+    func testBlurredExportKeepsSourcePixelSize() async throws {
+        for (points, scale) in exportCases {
+            let source = try screenshot(points: points, scale: scale)
+            let sourcePixels = try pixels(source)
+            appState.capture.capturedImage = source
+            appState.annotations.elements = [AnnotationElement(
+                tool: .blur, lineWidth: 0.02, startPoint: CGPoint(x: 0.2, y: 0.2), endPoint: CGPoint(x: 0.6, y: 0.5)
+            )]
+
+            let asyncImage = await appState.currentEditableImageAsync()
+            for exported in [appState.currentEditableImage(), asyncImage] {
+                let exportedPixels = try pixels(exported)
+                XCTAssertEqual(exportedPixels.width, sourcePixels.width, "\(points) at \(scale)")
+                XCTAssertEqual(exportedPixels.height, sourcePixels.height, "\(points) at \(scale)")
+                XCTAssertEqual(exported?.size, points)
+            }
+        }
+    }
+
+    func testSavingAnUntouchedCaptureSavesTheCaptureAndClosesEditor() async throws {
+        let source = try screenshot(points: CGSize(width: 40, height: 30), scale: 2)
+        appState.capture.capturedImage = source
+        appState.capture.showAnnotationCanvas = true
+
+        appState.saveAnnotation()
+        await appState.saveTask?.value
+
+        XCTAssertTrue(capture.lastSavedImage === source)
+        XCTAssertFalse(appState.capture.showAnnotationCanvas)
+        XCTAssertEqual(appState.history.screenshotHistory.count, 1)
+        await appState.history.waitForPendingThumbnails()
+    }
+
     func testFailedSaveFromEditorIsReportedAndKeepsWork() async {
         capture.saveResult = nil
         appState.capture.capturedImage = image()
@@ -387,6 +523,7 @@ final class AppStateEditorTests: XCTestCase {
 private final class MockScreenCapture: ScreenCapturing {
     var saveResult: String? = "/tmp/SnapCleanTests/shot.png"
     var savedImageCount = 0
+    var lastSavedImage: NSImage?
 
     func captureRegion(rect: CGRect) async -> NSImage? { nil }
     func captureFullScreen() async -> NSImage? { nil }
@@ -394,6 +531,7 @@ private final class MockScreenCapture: ScreenCapturing {
     func getWindowList() async -> [(id: CGWindowID, name: String, bounds: CGRect)] { [] }
     func saveImage(_ image: NSImage, to folder: URL?) -> String? {
         savedImageCount += 1
+        lastSavedImage = image
         return saveResult
     }
     func copyToClipboard(_ image: NSImage) {}

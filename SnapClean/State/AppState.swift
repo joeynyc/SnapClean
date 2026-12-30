@@ -301,8 +301,8 @@ final class AppState {
         }
     }
 
-    /// The captured image with annotations applied. Commits any open text box first, so
-    /// Copy, Save and Pin include text that is still being typed.
+    /// The captured image with annotations applied, or the captured image itself when nothing is drawn.
+    /// Commits any open text box first, so Copy, Save and Pin include text that is still being typed.
     func currentEditableImage() -> NSImage? {
         annotations.commitTextDraft()
         guard let plan = exportPlan() else { return capture.capturedImage }
@@ -331,50 +331,47 @@ final class AppState {
     }
 
     private struct ExportPlan: @unchecked Sendable {
-        let image: NSImage
         let cgImage: CGImage
         let size: CGSize
         let effects: [RegionEffect]
         let visibleAnnotations: [AnnotationElement]
     }
 
+    /// Nil when there is nothing to draw, so callers use the captured image as it is.
     private func exportPlan() -> ExportPlan? {
-        guard let image = capture.capturedImage else { return nil }
+        guard let image = capture.capturedImage, !annotations.elements.isEmpty else { return nil }
         let exportSize = image.size
         guard exportSize.width > 0, exportSize.height > 0,
               let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
 
         let exportRect = CGRect(origin: .zero, size: exportSize)
         let scaled = annotations.elements.map { $0.denormalized(in: exportRect) }
+        let effects = scaled.compactMap(\.regionEffect)
+        let visibleAnnotations = scaled.filter { !$0.tool.isEffect }
+        guard !effects.isEmpty || !visibleAnnotations.isEmpty else { return nil }
         return ExportPlan(
-            image: image,
             cgImage: cgImage,
             size: exportSize,
-            effects: scaled.compactMap(\.regionEffect),
-            visibleAnnotations: scaled.filter { !$0.tool.isEffect }
+            effects: effects,
+            visibleAnnotations: visibleAnnotations
         )
     }
 
     /// Draws the visible annotations over the effect-processed base. ImageRenderer needs the main actor.
+    /// The layout is in source pixels at scale 1: any other scale can round to a different pixel size
+    /// and resample the screenshot when the scale isn't a whole number.
     private func renderAnnotatedImage(_ plan: ExportPlan, base: CGImage?) -> NSImage? {
-        let processedImage = base.map { NSImage(cgImage: $0, size: plan.size) } ?? plan.image
-        let content = AnnotationExportView(image: processedImage, annotations: plan.visibleAnnotations)
-            .frame(width: plan.size.width, height: plan.size.height)
+        let pixelSize = CGSize(width: plan.cgImage.width, height: plan.cgImage.height)
+        let content = AnnotationExportView(
+            image: NSImage(cgImage: base ?? plan.cgImage, size: pixelSize),
+            annotations: plan.visibleAnnotations,
+            annotationSize: plan.size
+        )
+        .frame(width: pixelSize.width, height: pixelSize.height)
 
         let renderer = ImageRenderer(content: content)
-        renderer.scale = imageBackingScale(for: plan.image)
-        return renderer.nsImage
-    }
-
-    private func imageBackingScale(for image: NSImage) -> CGFloat {
-        guard image.size.width > 0 else { return NSScreen.main?.backingScaleFactor ?? 2.0 }
-        if let bitmap = image.representations.compactMap({ $0 as? NSBitmapImageRep }).first {
-            let scale = CGFloat(bitmap.pixelsWide) / image.size.width
-            if scale.isFinite, scale > 0 {
-                return scale
-            }
-        }
-        return NSScreen.main?.backingScaleFactor ?? 2.0
+        renderer.scale = 1
+        return renderer.cgImage.map { NSImage(cgImage: $0, size: plan.size) }
     }
 
     private func beginCapture(mode: CaptureMode) {
