@@ -529,7 +529,7 @@ private final class MockScreenCapture: ScreenCapturing {
     func captureFullScreen() async -> NSImage? { nil }
     func captureWindowByID(_ windowID: CGWindowID) async -> NSImage? { nil }
     func getWindowList() async -> [(id: CGWindowID, name: String, bounds: CGRect)] { [] }
-    func saveImage(_ image: NSImage, to folder: URL?) -> String? {
+    func saveImage(_ image: NSImage, to folder: URL?, date: Date) -> String? {
         savedImageCount += 1
         lastSavedImage = image
         return saveResult

@@ -4,19 +4,22 @@ import AppKit
 
 extension AppState {
     /// Writes the editor's annotated image (open text box included) to a temporary PNG for the
-    /// share picker or a drag. Nothing is added to History.
-    func exportEditorImageForSharing() -> URL? {
-        guard let image = currentEditableImage() else { return nil }
-        return TemporaryShareFile().write(image)
+    /// share picker. Nothing is added to History. Nil if the editor moved on to another capture meanwhile.
+    func exportEditorImageForSharing() async -> URL? {
+        let sourceImage = capture.capturedImage
+        guard let image = await currentEditableImageAsync(),
+              let url = await TemporaryShareFile().writeInBackground(image),
+              capture.capturedImage === sourceImage else { return nil }
+        return url
     }
 
     /// The pinned image as a file: its saved file when it has one, otherwise a temporary PNG.
-    func exportPinnedImageForSharing() -> URL? {
+    func exportPinnedImageForSharing() async -> URL? {
         if let path = pinnedSourcePath, FileManager.default.fileExists(atPath: path) {
             return URL(fileURLWithPath: path)
         }
         guard let image = pinnedImage else { return nil }
-        return TemporaryShareFile().write(image)
+        return await TemporaryShareFile().writeInBackground(image)
     }
 }
 
@@ -36,16 +39,8 @@ extension AppState: FloatingThumbnailActions {
         floatingThumbnail.present(image, near: NSEvent.mouseLocation)
     }
 
-    func saveThumbnailCapture(_ image: NSImage) -> String? {
-        let directory = history.historyManager.saveDirectory
-        guard let path = capture.screenCapture.saveImage(image, to: directory) else {
-            capture.lastCaptureError = .saveFailed(directory.path)
-            capture.revealMainWindow()
-            appLogger.error("Failed to save floating thumbnail capture to \(directory.path, privacy: .public)")
-            return nil
-        }
-        addToHistory(path: path, image: image)
-        return path
+    func saveThumbnailCapture(_ image: NSImage) {
+        saveCapture(image)
     }
 
     /// Opens the editor on `image`, as a capture in "Open editor" mode does.

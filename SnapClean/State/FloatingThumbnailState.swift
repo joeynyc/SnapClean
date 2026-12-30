@@ -85,8 +85,8 @@ enum FloatingThumbnailEnding: Equatable {
 /// What the thumbnail asks the app to do. `AppState` conforms; tests use a mock.
 @MainActor
 protocol FloatingThumbnailActions: AnyObject {
-    /// Saves to the save directory and records the file in History. Returns the path, or nil on failure.
-    func saveThumbnailCapture(_ image: NSImage) -> String?
+    /// Saves to the save directory and records the file in History, both in the background.
+    func saveThumbnailCapture(_ image: NSImage)
     func openEditor(with image: NSImage)
     func pinToScreen(_ image: NSImage, sourcePath: String?)
     func copyImageToClipboard(_ image: NSImage)
@@ -194,12 +194,15 @@ final class FloatingThumbnailState {
         dragEndTimer = nil
         presenter.hide()
 
-        let savedPath = ending.savesCapture ? actions?.saveThumbnailCapture(image) : nil
+        if ending.savesCapture {
+            actions?.saveThumbnailCapture(image)
+        }
         switch ending {
         case .openedInEditor:
             actions?.openEditor(with: image)
         case .pinned:
-            actions?.pinToScreen(image, sourcePath: savedPath)
+            // The pin gets its file's path once the save lands.
+            actions?.pinToScreen(image, sourcePath: nil)
         case .timedOut, .replaced, .appTerminating, .saved, .closed:
             break
         }
@@ -218,9 +221,9 @@ final class FloatingThumbnailState {
     func openEditor() { finish(.openedInEditor) }
 
     /// A temporary PNG of the capture for the share picker.
-    func exportForSharing() -> URL? {
+    func exportForSharing() async -> URL? {
         guard let image else { return nil }
-        return exporter.write(image)
+        return await exporter.writeInBackground(image)
     }
 
     /// Called when a drag out of the thumbnail starts. Holds the countdown until the mouse button

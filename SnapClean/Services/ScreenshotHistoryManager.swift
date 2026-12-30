@@ -23,6 +23,7 @@ class ScreenshotHistoryManager: HistoryPersisting {
     private let historyKey = "screenshotHistory"
     private let historyFileName = "history.json"
     private let ioQueue = DispatchQueue(label: "com.snapclean.history-io", qos: .utility)
+    private let unwrittenHistoryCount = OSAllocatedUnfairLock(initialState: 0)
     let saveDirectory: URL
     let storeDirectory: URL
     private let historyFileURL: URL
@@ -47,10 +48,14 @@ class ScreenshotHistoryManager: HistoryPersisting {
     }
 
     func saveHistory(_ history: [ScreenshotItem]) {
-        ioQueue.async { [historyFileURL] in
+        unwrittenHistoryCount.withLock { $0 += 1 }
+        ioQueue.async { [historyFileURL, unwrittenHistoryCount] in
             Self.writeHistory(history, to: historyFileURL)
+            unwrittenHistoryCount.withLock { $0 -= 1 }
         }
     }
+
+    var hasUnwrittenHistory: Bool { unwrittenHistoryCount.withLock { $0 > 0 } }
 
     private static func writeHistory(_ history: [ScreenshotItem], to historyFileURL: URL) {
         do {

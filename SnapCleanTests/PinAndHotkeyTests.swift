@@ -11,13 +11,17 @@ final class PinStateTests: XCTestCase {
 
     private let image = NSImage(size: NSSize(width: 10, height: 10))
 
-    func testSavingEditorPinTwiceWritesAndRecordsOnce() {
+    func testSavingEditorPinTwiceWritesAndRecordsOnce() async {
         let (state, capture) = makeState()
+        await state.historyLoadTask?.value
         state.pinToScreen(image)
         XCTAssertNil(state.pinnedSourcePath)
 
         state.savePinnedImage()
         state.savePinnedImage()
+        await state.waitForSaves()
+        state.savePinnedImage()
+        await state.waitForSaves()
 
         XCTAssertEqual(capture.saveCount, 1)
         XCTAssertEqual(state.history.screenshotHistory.count, 1)
@@ -38,10 +42,12 @@ final class PinStateTests: XCTestCase {
         state.closePinnedImage()
     }
 
-    func testRevealOfEditorPinSavesOnceThenReveals() {
+    func testRevealOfEditorPinSavesOnceThenReveals() async {
         let (state, capture) = makeState()
+        await state.historyLoadTask?.value
         state.pinToScreen(image)
         state.revealPinnedImage()
+        await state.waitForSaves()
         state.revealPinnedImage()
 
         XCTAssertEqual(capture.saveCount, 1)
@@ -77,7 +83,7 @@ private final class PinMockCapture: ScreenCapturing {
     func captureFullScreen() async -> NSImage? { nil }
     func captureWindowByID(_ windowID: CGWindowID) async -> NSImage? { nil }
     func getWindowList() async -> [(id: CGWindowID, name: String, bounds: CGRect)] { [] }
-    func saveImage(_ image: NSImage, to folder: URL?) -> String? {
+    func saveImage(_ image: NSImage, to folder: URL?, date: Date) -> String? {
         saveCount += 1
         return "/tmp/saved-\(saveCount).png"
     }

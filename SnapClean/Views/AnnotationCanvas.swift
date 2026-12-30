@@ -539,14 +539,12 @@ struct BottomToolbarView: View {
                 }
 
                 ActionButton(icon: "square.and.arrow.up", label: "Share") {
-                    guard let url = appState.exportEditorImageForSharing() else { return }
-                    shareAnchor.showPicker(items: [url])
+                    shareAnchor.share { await appState.exportEditorImageForSharing() }
                 }
                 .sharingAnchor(shareAnchor)
 
                 DragOutHandle {
-                    appState.exportEditorImageForSharing()
-                        .map(ScreenshotDragItem.provider(forFileAt:)) ?? NSItemProvider()
+                    ScreenshotDragItem.provider(for: appState.currentEditableImage())
                 }
             }
 

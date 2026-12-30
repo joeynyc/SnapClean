@@ -117,7 +117,7 @@ final class ShareExportTests: XCTestCase {
 
 @MainActor
 final class PinShareTests: XCTestCase {
-    func testPinnedHistoryImageSharesItsSavedFile() throws {
+    func testPinnedHistoryImageSharesItsSavedFile() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("pin-share-\(UUID().uuidString).png")
         try XCTUnwrap(TemporaryShareFile.pngData(for: makeTestImage())).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
@@ -126,16 +126,18 @@ final class PinShareTests: XCTestCase {
         state.pinToScreen(makeTestImage(), sourcePath: file.path)
         defer { state.closePinnedImage() }
 
-        XCTAssertEqual(state.exportPinnedImageForSharing(), URL(fileURLWithPath: file.path))
+        let url = await state.exportPinnedImageForSharing()
+        XCTAssertEqual(url, URL(fileURLWithPath: file.path))
     }
 
-    func testUnsavedPinSharesATemporaryCopyWithoutSaving() throws {
+    func testUnsavedPinSharesATemporaryCopyWithoutSaving() async throws {
         let capture = ShareMockCapture()
         let state = AppState(screenCapture: capture, historyManager: ShareMockHistory())
         state.pinToScreen(makeTestImage())
         defer { state.closePinnedImage() }
 
-        let url = try XCTUnwrap(state.exportPinnedImageForSharing())
+        let exported = await state.exportPinnedImageForSharing()
+        let url = try XCTUnwrap(exported)
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
 
         XCTAssertTrue(url.path.contains(TemporaryShareFile.folderName))
@@ -165,7 +167,7 @@ final class ShareMockCapture: ScreenCapturing {
     func captureFullScreen() async -> NSImage? { nil }
     func captureWindowByID(_ windowID: CGWindowID) async -> NSImage? { nil }
     func getWindowList() async -> [(id: CGWindowID, name: String, bounds: CGRect)] { [] }
-    func saveImage(_ image: NSImage, to folder: URL?) -> String? {
+    func saveImage(_ image: NSImage, to folder: URL?, date: Date) -> String? {
         guard saveSucceeds else { return nil }
         saveCount += 1
         return "/tmp/share-saved-\(saveCount).png"

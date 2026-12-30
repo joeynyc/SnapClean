@@ -8,11 +8,28 @@ import AppKit
 @MainActor
 final class SharingAnchor {
     fileprivate(set) weak var view: NSView?
+    private var isExporting = false
 
-    /// Shows the system share picker below the anchored view. `onFinish` runs once the picker
-    /// closes, whether a service was chosen or not.
-    func showPicker(items: [Any], onFinish: (() -> Void)? = nil) {
-        guard let view, view.window != nil, !items.isEmpty else {
+    /// Runs `export`, then shows the share picker for the file it returns. Ignored while an earlier
+    /// export is still running. `onFinish` runs once in every case: when the picker closes, or right
+    /// away if none is shown.
+    func share(export: @escaping () async -> URL?, onFinish: (() -> Void)? = nil) {
+        guard !isExporting else {
+            onFinish?()
+            return
+        }
+        isExporting = true
+        Task { @MainActor in
+            let url = await export()
+            isExporting = false
+            showPicker(items: url.map { [$0] } ?? [], onFinish: onFinish)
+        }
+    }
+
+    /// Shows the system share picker below the anchored view, or nothing if the view is gone or its
+    /// window is hidden. `onFinish` runs once the picker closes, whether a service was chosen or not.
+    private func showPicker(items: [Any], onFinish: (() -> Void)?) {
+        guard let view, view.window?.isVisible == true, !items.isEmpty else {
             onFinish?()
             return
         }

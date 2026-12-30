@@ -89,8 +89,7 @@ struct PinToolbarView: View {
 
             // Share
             Button {
-                guard let url = appState.exportPinnedImageForSharing() else { return }
-                shareAnchor.showPicker(items: [url])
+                shareAnchor.share { await appState.exportPinnedImageForSharing() }
             } label: {
                 Image(systemName: "square.and.arrow.up")
                     .font(.system(size: 14, weight: .medium))
@@ -119,7 +118,7 @@ struct PinToolbarView: View {
                     )
             }
             .buttonStyle(.plain)
-            .disabled(appState.pinnedSourcePath != nil)
+            .disabled(appState.pinnedSourcePath != nil || appState.isSavingPinnedImage)
             .help(appState.pinnedSourcePath != nil ? "Already saved" : "Save to History Folder")
 
             // Open in Finder

@@ -14,9 +14,11 @@ final class HistoryState {
         self.historyManager = historyManager
     }
 
-    func addToHistory(path: String, image: NSImage, limit: Int) {
+    var hasPendingThumbnails: Bool { !thumbnailTasks.isEmpty }
+
+    func addToHistory(path: String, image: NSImage, date: Date = Date(), limit: Int) {
         let itemID = UUID()
-        let item = ScreenshotItem(id: itemID, date: Date(), filePath: path)
+        let item = ScreenshotItem(id: itemID, date: date, filePath: path)
         screenshotHistory.insert(item, at: 0)
         let removed = trimHistoryToLimit(limit: limit)
         // history.json holds metadata only, so it is written once per capture.
@@ -32,7 +34,7 @@ final class HistoryState {
                 source.image.jpegThumbnailData(maxSize: NSSize(width: 300, height: 200))
             }.value
             guard let self else { return }
-            self.thumbnailTasks[itemID] = nil
+            defer { self.thumbnailTasks[itemID] = nil }
             guard let data, self.screenshotHistory.contains(where: { $0.id == itemID }) else { return }
             await self.historyManager.saveThumbnail(data, for: itemID)
             // The item may have been trimmed or deleted while the file was being written.
@@ -83,6 +85,17 @@ final class HistoryState {
 }
 
 /// Hands an NSImage to a background task; the image is only read there.
-private struct SendableImage: @unchecked Sendable {
+struct SendableImage: @unchecked Sendable {
     let image: NSImage
+
+    init(image: NSImage) {
+        self.image = image
+    }
+
+    /// Wraps the same pixels in a new NSImage, so the background work can't race with views that are
+    /// drawing `original`. Falls back to `original` when it has no pixels.
+    init(copying original: NSImage) {
+        let cgImage = original.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        image = cgImage.map { NSImage(cgImage: $0, size: original.size) } ?? original
+    }
 }

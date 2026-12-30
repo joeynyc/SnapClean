@@ -12,10 +12,35 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         registerHotkeys()
     }
 
+    /// Saves run in the background, so quitting waits for them and their History entries. The wait
+    /// is limited: a disk that stopped responding leads to a question instead of a hang.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        appState.finishSavesBeforeQuit { [self] unsavedCount in
+            let quits = unsavedCount == 0 || confirmQuit(losing: unsavedCount)
+            if !quits {
+                appState.cancelQuit()
+            }
+            sender.reply(toApplicationShouldTerminate: quits)
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
-        // A capture still showing as a floating thumbnail is saved, as it would be on timeout.
-        appState.floatingThumbnail.finish(.appTerminating)
         HotkeyManager.shared.unregisterAll()
+    }
+
+    private func confirmQuit(losing unsavedCount: Int) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = unsavedCount == 1
+            ? "A Screenshot Hasn’t Been Saved"
+            : "\(unsavedCount) Screenshots Haven’t Been Saved"
+        alert.informativeText = "SnapClean couldn’t save to \(appState.history.historyManager.saveDirectory.path). "
+            + "If you quit now, unsaved screenshots are lost."
+        alert.addButton(withTitle: "Don’t Quit")
+        alert.addButton(withTitle: "Quit Anyway")
+        NSApp.activate()
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     private func registerHotkeys() {

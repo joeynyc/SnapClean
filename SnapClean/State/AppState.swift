@@ -59,6 +59,18 @@ final class AppState {
         }
     }
 
+    /// Every save goes through this queue, so files and History entries land in capture order.
+    let saveQueue = ScreenshotSaveQueue()
+    /// Captures whose save failed, kept until the editor is free to show them.
+    @ObservationIgnored private(set) var unsavedCaptures: [NSImage] = []
+    @ObservationIgnored private var hasUnshownSaveError = false
+    @ObservationIgnored private var saveFailureCount = 0
+    /// Pinned image to show in Finder once its save lands.
+    @ObservationIgnored private var imageToReveal: NSImage?
+    @ObservationIgnored private var isQuitting = false
+
+    /// The launch-time history load (awaited by tests).
+    @ObservationIgnored private(set) var historyLoadTask: Task<Void, Never>?
     @ObservationIgnored private var captureTimer: Timer?
     @ObservationIgnored private let pinWindowController = PinWindowController()
 
@@ -88,7 +100,7 @@ final class AppState {
             }
         }
 
-        Task { @MainActor in
+        historyLoadTask = Task { @MainActor in
             await history.loadHistory(limit: historyLimit)
         }
         setupNotifications()
@@ -98,6 +110,10 @@ final class AppState {
         }
         pinWindowController.setTransparentBackground(isTransparentBackground)
         floatingThumbnail.actions = self
+        capture.onCaptureOrEditorEnded = { [weak self] in
+            // Later, because a finished capture is about to open the editor itself.
+            DispatchQueue.main.async { self?.showUnsavedCaptures() }
+        }
     }
 
     private func setupNotifications() {
@@ -151,6 +167,7 @@ final class AppState {
     // MARK: - Cross-cutting Methods
 
     func startCapture(mode: CaptureMode) {
+        guard !isQuitting else { return }
         Task { @MainActor in
             await startCaptureAfterPermissionCheck(mode: mode)
         }
@@ -177,9 +194,11 @@ final class AppState {
             showFloatingThumbnail(for: image)
             return
         }
-        capture.capturedImage = image
-        // Annotations are normalized, so the previous shot's would be drawn over this one.
-        annotations.resetAnnotationState()
+        if showPreviewAfterCapture {
+            capture.capturedImage = image
+            // Annotations are normalized, so the previous shot's would be drawn over this one.
+            annotations.resetAnnotationState()
+        }
         let shouldShowMainWindow = showPreviewAfterCapture || capture.wasMainWindowVisibleBeforeCapture
         captureTimer?.invalidate()
         captureTimer = nil
@@ -192,17 +211,7 @@ final class AppState {
         if showPreviewAfterCapture {
             capture.showAnnotationCanvas = true
         } else {
-            // Encode and write off the main thread; History and errors are updated back here.
-            let directory = history.historyManager.saveDirectory
-            Task {
-                if let path = await capture.screenCapture.saveImageInBackground(image, to: directory) {
-                    history.addToHistory(path: path, image: image, limit: historyLimit)
-                } else {
-                    capture.lastCaptureError = .saveFailed(directory.path)
-                    capture.revealMainWindow()
-                    appLogger.error("Failed to save captured image to \(directory.path, privacy: .public)")
-                }
-            }
+            saveCapture(image)
         }
     }
 
@@ -233,22 +242,20 @@ final class AppState {
     func saveAnnotation() {
         guard !isSaving else { return }
         isSaving = true
+        let date = Date()
         saveTask = Task { @MainActor in
-            await performSaveAnnotation()
+            await performSaveAnnotation(requestedAt: date)
             isSaving = false
         }
     }
 
-    private func performSaveAnnotation() async {
+    private func performSaveAnnotation(requestedAt date: Date) async {
         let sourceImage = capture.capturedImage
         guard let imageToSave = await currentEditableImageAsync() else { return }
-        let folder = history.historyManager.saveDirectory
-        guard let savedPath = await capture.screenCapture.saveImageInBackground(imageToSave, to: folder) else {
-            capture.lastCaptureError = .saveFailed(folder.path)
-            appLogger.error("Failed to save annotation")
-            return
+        let isSaved = await withCheckedContinuation { continuation in
+            saveToHistory(imageToSave, requestedAt: date) { continuation.resume(returning: $0) }
         }
-        history.addToHistory(path: savedPath, image: imageToSave, limit: historyLimit)
+        guard isSaved else { return }
         // A new capture may have replaced the editor's image while saving; leave that one alone.
         guard capture.capturedImage === sourceImage else { return }
         annotations.resetAnnotationState()
@@ -263,9 +270,94 @@ final class AppState {
         }
     }
 
-    func addToHistory(path: String, image: NSImage) {
-        history.addToHistory(path: path, image: image, limit: historyLimit)
+    // MARK: - Saving
+
+    /// Encodes and writes `image` in the background, then records it in History or reports the
+    /// error. A pin still showing this image gets the file's path.
+    private func saveToHistory(_ image: NSImage, requestedAt date: Date = Date(), completion: @escaping (Bool) -> Void) {
+        let folder = history.historyManager.saveDirectory
+        saveQueue.save(image, to: folder, date: date, using: capture.screenCapture) { [self] path in
+            if let path {
+                history.addToHistory(path: path, image: image, date: date, limit: historyLimit)
+                if pinnedImage === image {
+                    pinnedSourcePath = path
+                }
+                if imageToReveal === image {
+                    capture.screenCapture.openInFinder(path)
+                }
+            } else {
+                saveFailureCount += 1
+                capture.lastCaptureError = .saveFailed(folder.path)
+                appLogger.error("Failed to save screenshot to \(folder.path, privacy: .public)")
+            }
+            if imageToReveal === image {
+                imageToReveal = nil
+            }
+            completion(path != nil)
+        }
     }
+
+    /// Saves an image that is, or soon will be, no longer on screen. If that fails the image is kept
+    /// and opened in the editor, unless it is still pinned and can be saved again from there.
+    func saveCapture(_ image: NSImage) {
+        saveToHistory(image) { [self] isSaved in
+            guard !isSaved else { return }
+            if pinnedImage !== image {
+                unsavedCaptures.append(image)
+            }
+            hasUnshownSaveError = true
+            showUnsavedCaptures()
+        }
+    }
+
+    /// Reveals the main window for a failed save and opens the oldest unsaved capture in the editor.
+    /// Waits for a running capture to end, and never replaces an image already open in the editor:
+    /// the next capture opens when the editor closes.
+    private func showUnsavedCaptures() {
+        guard !capture.isCapturing, !isQuitting else { return }
+        if hasUnshownSaveError {
+            hasUnshownSaveError = false
+            capture.revealMainWindow()
+        }
+        if !capture.showAnnotationCanvas, !unsavedCaptures.isEmpty {
+            openEditor(with: unsavedCaptures.removeFirst())
+        }
+    }
+
+    /// Saves the floating thumbnail, then waits until every pending save, its History entry and its
+    /// thumbnail are on disk, but no longer than `timeout`. `completion` gets the number of
+    /// screenshots that would be lost by quitting now. Call `cancelQuit()` if the app keeps running.
+    ///
+    /// Polls from a run loop timer: AppKit keeps those running while it waits for the reply to
+    /// `terminateLater`, even when `terminate(_:)` was called from a main-queue block.
+    func finishSavesBeforeQuit(timeout: TimeInterval = 10, completion: @escaping (_ unsavedCount: Int) -> Void) {
+        isQuitting = true
+        floatingThumbnail.finish(.appTerminating)
+        let failuresBefore = saveFailureCount
+        let unsavedBefore = unsavedCaptures.count
+        let start = ProcessInfo.processInfo.systemUptime
+        // History shows a blank tile for a missing thumbnail, so those get a shorter wait.
+        let thumbnailTimeout = min(timeout, 2)
+        let timer = Timer(timeInterval: 0.01, repeats: true) { [self] timer in
+            MainActor.assumeIsolated {
+                saveQueue.deliverResults()
+                let elapsed = ProcessInfo.processInfo.systemUptime - start
+                let isWaiting = isSaving || saveQueue.pendingCount > 0 || history.historyManager.hasUnwrittenHistory
+                    || (history.hasPendingThumbnails && elapsed < thumbnailTimeout)
+                guard !isWaiting || elapsed >= timeout else { return }
+                timer.invalidate()
+                completion(saveQueue.pendingCount + unsavedBefore + saveFailureCount - failuresBefore)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func cancelQuit() {
+        isQuitting = false
+        showUnsavedCaptures()
+    }
+
+    // MARK: - Pinning
 
     /// Pins an image. Pass `sourcePath` when the image was loaded from an existing file (e.g. History).
     func pinToScreen(_ image: NSImage, sourcePath: String? = nil) {
@@ -280,25 +372,26 @@ final class AppState {
         pinnedSourcePath = nil
     }
 
-    /// Saves the pinned image once and records it in History. No-op if it already has a file.
-    func savePinnedImage() {
-        guard let image = pinnedImage, pinnedSourcePath == nil else { return }
-        guard let path = capture.screenCapture.saveImage(image, to: history.historyManager.saveDirectory) else {
-            capture.lastCaptureError = .saveFailed(history.historyManager.saveDirectory.path)
-            capture.revealMainWindow()
-            appLogger.error("Failed to save pinned image")
-            return
-        }
-        pinnedSourcePath = path
-        addToHistory(path: path, image: image)
+    var isSavingPinnedImage: Bool {
+        pinnedImage.map(saveQueue.isSaving) ?? false
     }
 
-    /// Reveals the pinned image's file in Finder, saving it first if it has none.
+    /// Saves the pinned image once and records it in History. No-op if it already has a file or is
+    /// being saved.
+    func savePinnedImage() {
+        guard let image = pinnedImage, pinnedSourcePath == nil, !isSavingPinnedImage else { return }
+        saveCapture(image)
+    }
+
+    /// Reveals the pinned image's file in Finder. An image without a file is saved first, or its
+    /// running save awaited, and then revealed.
     func revealPinnedImage() {
-        if pinnedSourcePath == nil { savePinnedImage() }
         if let path = pinnedSourcePath {
             capture.screenCapture.openInFinder(path)
+            return
         }
+        imageToReveal = pinnedImage
+        savePinnedImage()
     }
 
     /// The captured image with annotations applied, or the captured image itself when nothing is drawn.

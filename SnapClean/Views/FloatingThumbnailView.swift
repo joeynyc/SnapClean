@@ -89,13 +89,11 @@ struct FloatingThumbnailView: View {
     }
 
     private func share() {
-        // Keep the thumbnail up while the picker is open, even though the pointer leaves it.
+        // Keep the thumbnail up during the export and while the picker is open, even though the pointer leaves it.
         let hold = state.beginHold()
-        guard let url = state.exportForSharing() else {
-            state.endHold(hold)
-            return
-        }
-        shareAnchor.showPicker(items: [url]) {
+        shareAnchor.share {
+            await state.exportForSharing()
+        } onFinish: {
             state.endHold(hold)
         }
     }

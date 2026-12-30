@@ -10,26 +10,17 @@ protocol ScreenCapturing {
     func captureFullScreen() async -> NSImage?
     func captureWindowByID(_ windowID: CGWindowID) async -> NSImage?
     func getWindowList() async -> [(id: CGWindowID, name: String, bounds: CGRect)]
-    func saveImage(_ image: NSImage, to folder: URL?) -> String?
+    /// Encodes and writes a PNG named after `date`, returning its path or nil on failure.
+    /// Called on a background thread (see `ScreenshotSaveQueue`).
+    func saveImage(_ image: NSImage, to folder: URL?, date: Date) -> String?
     func copyToClipboard(_ image: NSImage)
-    /// Same as `saveImage(_:to:)` but encodes and writes off the calling actor.
-    func saveImageInBackground(_ image: NSImage, to folder: URL?) async -> String?
     /// Same as `copyToClipboard(_:)` but encodes off the calling actor.
     func copyToClipboardInBackground(_ image: NSImage) async
     func openInFinder(_ path: String)
 }
 
-// Default parameter support for protocol methods
 extension ScreenCapturing {
-    func saveImage(_ image: NSImage) -> String? {
-        saveImage(image, to: nil)
-    }
-
-    // Defaults for conformers (e.g. test mocks) that have no background path.
-    func saveImageInBackground(_ image: NSImage, to folder: URL?) async -> String? {
-        saveImage(image, to: folder)
-    }
-
+    // Default for conformers (e.g. test mocks) that have no background path.
     func copyToClipboardInBackground(_ image: NSImage) async {
         copyToClipboard(image)
     }
@@ -42,6 +33,8 @@ extension ScreenCapturing {
 protocol HistoryPersisting {
     var saveDirectory: URL { get }
     func saveHistory(_ history: [ScreenshotItem])
+    /// True while a `saveHistory` call hasn't reached the disk yet.
+    var hasUnwrittenHistory: Bool { get }
     func loadHistory() async -> [ScreenshotItem]
     /// Deletes files, skipping any outside the app-owned store (see `isPathAllowed`).
     func removeFiles(atPaths paths: [String])
@@ -56,6 +49,9 @@ protocol HistoryPersisting {
 }
 
 extension HistoryPersisting {
+    // Default for conformers (e.g. test mocks) that write synchronously or not at all.
+    var hasUnwrittenHistory: Bool { false }
+
     // Defaults for conformers (e.g. test mocks) that keep no thumbnails.
     func thumbnailURL(for id: UUID) -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("SnapCleanThumbnails/\(id.uuidString).jpg")
