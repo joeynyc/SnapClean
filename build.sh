@@ -8,8 +8,10 @@ set -e
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"
 
+# GitHub's runners have no signing certificate. Don't test CI here: coding agents set it on
+# developer Macs too, and an ad-hoc signed app loses its Screen Recording permission.
 XCODEBUILD_ARGS=()
-if [ "${CI:-}" = "true" ]; then
+if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
     XCODEBUILD_ARGS=(
         CODE_SIGN_STYLE=Manual
         CODE_SIGN_IDENTITY=-
