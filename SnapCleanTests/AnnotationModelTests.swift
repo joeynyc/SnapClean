@@ -468,7 +468,14 @@ final class AppStateEditorTests: XCTestCase {
         appState.saveAnnotation()
         await appState.saveTask?.value
 
-        XCTAssertTrue(capture.lastSavedImage === source)
+        // Background saving hands over a copy, so compare the pixels rather than the object.
+        let saved = try XCTUnwrap(capture.lastSavedImage)
+        let savedPixels = try XCTUnwrap(saved.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let sourcePixels = try XCTUnwrap(source.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        XCTAssertEqual(saved.size, source.size)
+        XCTAssertEqual(savedPixels.width, sourcePixels.width)
+        XCTAssertEqual(savedPixels.height, sourcePixels.height)
+        XCTAssertEqual(savedPixels.dataProvider?.data as Data?, sourcePixels.dataProvider?.data as Data?)
         XCTAssertFalse(appState.capture.showAnnotationCanvas)
         XCTAssertEqual(appState.history.screenshotHistory.count, 1)
         await appState.history.waitForPendingThumbnails()
