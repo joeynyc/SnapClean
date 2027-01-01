@@ -70,7 +70,9 @@ final class ScreenRecordingService: NSObject, ScreenRecording, SCStreamOutput, S
     }
 
     func start(target: RecordingTarget, audio: RecordingAudio, destination: URL) async throws {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        // Off-screen windows too: SnapClean has just hidden its own, and an app without a listed
+        // window is missing from `applications`, so the recording controls couldn't be excluded.
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         let (filter, config, _) = try target.configuration(in: content, quality: quality)
         let studio = StudioProject.isProject(destination)
         config.showsCursor = !studio
